@@ -1,5 +1,5 @@
 // 每次更新 index.html 都要改這個版本號，手機才會拿到新版
-const CACHE = 'ledger-v2';
+const CACHE = 'ledger-v3';
 const ASSETS = ['./index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

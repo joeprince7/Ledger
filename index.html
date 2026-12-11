@@ -1090,19 +1090,24 @@ renderFilterBar();
 render();
 
 // Load from localStorage after paint
-requestAnimationFrame(() => {
-  setTimeout(() => {
+function loadData() {
+  try {
     const stored = JSON.parse(localStorage.getItem('ledger_data') || 'null');
-    if (stored && stored.entries) {
+    if (stored && Array.isArray(stored.entries)) {
       data = stored;
       if (!data.tags) data.tags = [];
       if (!data.nextId) data.nextId = (Math.max(0, ...data.entries.map(x=>x.id)) + 1);
       if (!data.nextTagId) data.nextTagId = (Math.max(0, ...data.tags.map(x=>x.id)) + 1);
-      renderTagManage(); renderFormTags(); renderFilterBar(); render();
     }
-    _loaded = true;
-  }, 120);
-});
+  } catch (err) {
+    console.error('讀取資料失敗', err);
+    showToast('✗ 讀取資料失敗');
+  }
+  // 不管有沒有資料、有沒有出錯，都要結束「載入中」並重畫
+  _loaded = true;
+  renderTagManage(); renderFormTags(); renderFilterBar(); render();
+}
+setTimeout(loadData, 50);
 </script>
 
 <script>
