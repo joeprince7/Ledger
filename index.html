@@ -557,7 +557,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<input type="file" id="import-file" accept=".json" style="display:none" onchange="handleImport(event)">
+<input type="file" id="import-file" accept=".json,application/json,text/plain,application/octet-stream" style="display:none" onchange="handleImport(event)">
 
 <!-- Edit Modal -->
 <div class="modal-overlay" id="edit-modal">
@@ -662,8 +662,36 @@ function fmtAbs(n) {
 }
 
 function today() {
+  // 用本地時間（toISOString 是 UTC，台灣早上 8 點前會記成前一天）
   const d = new Date();
-  return d.toISOString().split('T')[0];
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function stamp() {
+  const d = new Date();
+  return today() + '_' + String(d.getHours()).padStart(2,'0') + String(d.getMinutes()).padStart(2,'0') + String(d.getSeconds()).padStart(2,'0');
+}
+
+// 手機（尤其 PWA 全螢幕模式）常常不支援 <a download>，改優先用分享面板
+async function saveFile(content, filename, mime) {
+  const blob = new Blob([content], {type: mime});
+  try {
+    const file = new File([blob], filename, {type: mime});
+    if (navigator.canShare && navigator.canShare({files:[file]})) {
+      await navigator.share({files:[file], title: filename});
+      showToast('✓ 已開啟分享，請選「儲存到檔案」');
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') { showToast('已取消匯出'); return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  showToast('✓ 已匯出 ' + filename);
 }
 
 function getTagById(id) { return data.tags.find(t => t.id === id); }
@@ -963,30 +991,18 @@ function showToast(msg) {
 
 // Export JSON
 function exportJSON() {
-  const ts = new Date().toISOString().slice(0,10);
-  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `帳本備份_${ts}.json`;
-  a.click();
-  showToast('✓ JSON 已匯出');
+  saveFile(JSON.stringify(data, null, 2), `帳本備份_${stamp()}.json`, 'application/json');
 }
 
 // Export CSV
 function exportCSV() {
-  const ts = new Date().toISOString().slice(0,10);
   const header = ['日期','金額','備註','標籤'];
   const rows = [...data.entries].sort((a,b)=>b.date.localeCompare(a.date)).map(e => {
     const tagNames = e.tags.map(tid => { const t = getTagById(tid); return t ? t.name : ''; }).filter(Boolean).join('/');
     return [e.date, e.amount, `"${e.note.replace(/"/g,'""')}"`, `"${tagNames}"`];
   });
   const csv = '\uFEFF' + [header, ...rows].map(r => r.join(',')).join('\n');
-  const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `帳本記錄_${ts}.csv`;
-  a.click();
-  showToast('✓ CSV 已匯出');
+  saveFile(csv, `帳本記錄_${stamp()}.csv`, 'text/csv');
 }
 
 // Import JSON
