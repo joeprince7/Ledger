@@ -428,6 +428,7 @@
     border-radius: 14px;
     padding: 24px;
     min-width: 300px; max-width: 400px; width: 90%;
+    max-height: 90vh; overflow-y: auto;
   }
   .modal h3 {
     font-size: 15px; font-weight: 500; margin-bottom: 16px;
@@ -511,8 +512,8 @@
       </div>
     </div>
     <div class="header-actions">
-      <button class="header-io-btn" onclick="exportJSON()" title="匯出 JSON">⬇ JSON</button>
-      <button class="header-io-btn import" onclick="document.getElementById('import-file').click()" title="匯入 JSON">⬆ JSON</button>
+      <button class="header-io-btn" onclick="exportJSON()" title="備份到手機">⬇ 備份</button>
+      <button class="header-io-btn import" onclick="document.getElementById('import-file').click()" title="從備份還原">⬆ 還原</button>
       <button class="gear-btn" onclick="openGear()" title="系統管理">⚙</button>
     </div>
   </div>
@@ -557,7 +558,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<input type="file" id="import-file" accept=".json,application/json,text/plain,application/octet-stream" style="display:none" onchange="handleImport(event)">
+<input type="file" id="import-file" style="display:none" onchange="handleImport(event)">
 
 <!-- Edit Modal -->
 <div class="modal-overlay" id="edit-modal">
@@ -603,6 +604,15 @@
       </div>
     </div>
 
+    <!-- Text backup -->
+    <div class="io-section">
+      <div style="font-size:11px;color:var(--text3);font-family:var(--mono);letter-spacing:1px;margin-bottom:8px">文字備份（檔案存不了時用）</div>
+      <div class="io-row">
+        <button class="io-btn" onclick="copyBackup()">複製備份文字</button>
+        <button class="io-btn import-btn" onclick="openPaste()">貼上還原</button>
+      </div>
+    </div>
+
     <div style="height:1px;background:var(--border);margin-bottom:16px"></div>
 
     <!-- Reset -->
@@ -616,8 +626,21 @@
       </button>
       <div class="reset-hint" id="reset-hint">點擊 10 次確認重置</div>
     </div>
-    <div class="modal-actions">
+    <div class="modal-actions" style="align-items:center">
+      <span style="margin-right:auto;font-size:11px;color:var(--text2);font-family:var(--mono)">版本 v4</span>
       <button class="btn btn-ghost btn-sm" onclick="closeGear()">關閉</button>
+    </div>
+  </div>
+</div>
+
+<!-- Paste Modal -->
+<div class="modal-overlay" id="paste-modal">
+  <div class="modal">
+    <h3>備份文字</h3>
+    <textarea id="paste-text" rows="8" placeholder="把之前複製的備份文字貼在這裡"></textarea>
+    <div class="modal-actions">
+      <button class="btn btn-ghost btn-sm" onclick="closePaste()">取消</button>
+      <button class="btn btn-accent btn-sm" onclick="restorePaste()">還原</button>
     </div>
   </div>
 </div>
@@ -671,18 +694,40 @@ function stamp() {
   return today() + '_' + String(d.getHours()).padStart(2,'0') + String(d.getMinutes()).padStart(2,'0') + String(d.getSeconds()).padStart(2,'0');
 }
 
-// 手機（尤其 PWA 全螢幕模式）常常不支援 <a download>，改優先用分享面板
-async function saveFile(content, filename, mime) {
+// 存檔順序：1. 系統「另存新檔」視窗 → 2. 分享面板（只給非 Android）→ 3. 一般下載
+async function saveFile(content, filename, mime, ext) {
   const blob = new Blob([content], {type: mime});
-  try {
-    const file = new File([blob], filename, {type: mime});
-    if (navigator.canShare && navigator.canShare({files:[file]})) {
-      await navigator.share({files:[file], title: filename});
-      showToast('✓ 已開啟分享，請選「儲存到檔案」');
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: ext.toUpperCase(), accept: { [mime]: ['.' + ext] } }]
+      });
+      const w = await handle.createWritable();
+      await w.write(blob);
+      await w.close();
+      // 讀回來確認真的有寫進去，才說成功
+      const saved = await handle.getFile();
+      if (saved.size !== blob.size) throw new Error('檔案沒有完整寫入');
+      showToast('✓ 已儲存 ' + (handle.name || filename));
       return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') { showToast('已取消，沒有存檔'); return; }
+      console.warn('另存新檔失敗，改用下載', err);
     }
-  } catch (err) {
-    if (err && err.name === 'AbortError') { showToast('已取消匯出'); return; }
+  }
+  // Android 的分享面板通常沒有「儲存到檔案」，所以直接下載
+  if (!/Android/i.test(navigator.userAgent)) {
+    try {
+      const file = new File([blob], filename, {type: mime});
+      if (navigator.canShare && navigator.canShare({files:[file]})) {
+        await navigator.share({files:[file], title: filename});
+        showToast('✓ 已送出');
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') { showToast('已取消匯出'); return; }
+    }
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -691,7 +736,7 @@ async function saveFile(content, filename, mime) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  showToast('✓ 已匯出 ' + filename);
+  showToast('已開始下載，請到「下載」資料夾確認');
 }
 
 function getTagById(id) { return data.tags.find(t => t.id === id); }
@@ -986,12 +1031,12 @@ function renderMonths() {
 function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2200);
+  setTimeout(() => t.classList.remove('show'), 3500);
 }
 
 // Export JSON
 function exportJSON() {
-  saveFile(JSON.stringify(data, null, 2), `帳本備份_${stamp()}.json`, 'application/json');
+  saveFile(JSON.stringify(data, null, 2), `帳本備份_${stamp()}.json`, 'application/json', 'json');
 }
 
 // Export CSV
@@ -1002,32 +1047,79 @@ function exportCSV() {
     return [e.date, e.amount, `"${e.note.replace(/"/g,'""')}"`, `"${tagNames}"`];
   });
   const csv = '\uFEFF' + [header, ...rows].map(r => r.join(',')).join('\n');
-  saveFile(csv, `帳本記錄_${stamp()}.csv`, 'text/csv');
+  saveFile(csv, `帳本記錄_${stamp()}.csv`, 'text/csv', 'csv');
 }
 
-// Import JSON
-function handleImport(event) {
-  const file = event.target.files[0];
+// 檢查並整理備份內容；有問題就丟出錯誤，不會動到現有資料
+function parseBackup(text) {
+  const d = JSON.parse(text.replace(/^\uFEFF/, '').trim());
+  if (!d || !Array.isArray(d.entries)) throw new Error('不是帳本備份');
+  const tags = (Array.isArray(d.tags) ? d.tags : []).map((t, i) => ({
+    ...t, name: String(t.name ?? ''), color: t.color || TAG_COLORS[i % TAG_COLORS.length]
+  }));
+  const entries = d.entries.map(e => {
+    const amount = Number(e.amount);
+    if (e.amount === null || e.amount === '' || !Number.isFinite(amount) || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) throw new Error('記錄內容不完整');
+    return { ...e, amount, note: String(e.note ?? ''), tags: Array.isArray(e.tags) ? e.tags : [] };
+  });
+  const maxId = list => list.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+  let nextId = Math.max(Number(d.nextId) || 1, maxId(entries) + 1);
+  entries.forEach(e => { if (!Number.isFinite(e.id)) e.id = nextId++; });
+  return { ...d, entries, tags, nextId, nextTagId: Math.max(Number(d.nextTagId) || 1, maxId(tags) + 1) };
+}
+
+// 還原：成功回傳 true
+function restoreBackup(text) {
+  let imported;
+  try { imported = parseBackup(text); }
+  catch (err) { console.error(err); showToast('✗ 這不是完整的帳本備份，資料未變更'); return false; }
+  if (data.entries.length && !confirm(`備份裡有 ${imported.entries.length} 筆，會取代目前的 ${data.entries.length} 筆記錄。確定還原？`)) {
+    showToast('已取消，資料未變更');
+    return false;
+  }
+  const previous = data;
+  data = imported;
+  try { save(); }
+  catch (err) { data = previous; showToast('✗ 手機儲存空間不足，資料未變更'); return false; }
+  selectedFormTags = []; filterTags = [];
+  renderTagManage(); renderFormTags(); renderFilterBar(); render();
+  showToast(`✓ 還原成功，共 ${data.entries.length} 筆記錄`);
+  return true;
+}
+
+async function handleImport(event) {
+  const input = event.target;
+  const file = input.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    try {
-      const imported = JSON.parse(e.target.result);
-      if (!imported.entries || !Array.isArray(imported.entries)) throw new Error('格式錯誤');
-      data = imported;
-      if (!data.tags) data.tags = [];
-      if (!data.nextId) data.nextId = (Math.max(0, ...data.entries.map(x=>x.id)) + 1);
-      if (!data.nextTagId) data.nextTagId = (Math.max(0, ...data.tags.map(x=>x.id)) + 1);
-      selectedFormTags = []; filterTags = [];
-      save();
-      renderTagManage(); renderFormTags(); renderFilterBar(); render();
-      showToast(`✓ 載入成功，共 ${data.entries.length} 筆記錄`);
-    } catch(err) {
-      showToast('✗ 檔案格式不正確');
-    }
-    event.target.value = '';
-  };
-  reader.readAsText(file);
+  try {
+    const text = await file.text();
+    restoreBackup(text);
+  } catch (err) {
+    showToast('✗ 讀不到檔案，請先把它下載到手機');
+  }
+  input.value = '';
+}
+
+// 文字備份：完全不經過檔案
+async function copyBackup() {
+  const text = JSON.stringify(data);
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`✓ 已複製 ${data.entries.length} 筆，請貼到記事本保存`);
+  } catch (err) {
+    openPaste(text);
+    document.getElementById('paste-text').select();
+    showToast('無法自動複製，請長按全選後複製');
+  }
+}
+function openPaste(text) {
+  closeGear();
+  document.getElementById('paste-text').value = text || '';
+  document.getElementById('paste-modal').classList.add('open');
+}
+function closePaste() { document.getElementById('paste-modal').classList.remove('open'); }
+function restorePaste() {
+  if (restoreBackup(document.getElementById('paste-text').value)) closePaste();
 }
 
 // Gear / Reset
