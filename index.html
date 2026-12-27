@@ -513,7 +513,7 @@
     </div>
     <div class="header-actions">
       <button class="header-io-btn" onclick="exportJSON()" title="備份到手機">⬇ 備份</button>
-      <button class="header-io-btn import" onclick="document.getElementById('import-file').click()" title="從備份還原">⬆ 還原</button>
+      <button class="header-io-btn import" onclick="pickBackup()" title="從備份還原">⬆ 還原</button>
       <button class="gear-btn" onclick="openGear()" title="系統管理">⚙</button>
     </div>
   </div>
@@ -558,7 +558,8 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<input type="file" id="import-file" style="display:none" onchange="handleImport(event)">
+<!-- accept 不能拿掉（沒有它，Android 會要求相機和麥克風權限）；octet-stream 也要留著，不然有些手機的 .json 會變灰點不到 -->
+<input type="file" id="import-file" accept="application/json,application/octet-stream,text/plain,.json" style="display:none" onchange="handleImport(event)">
 
 <!-- Edit Modal -->
 <div class="modal-overlay" id="edit-modal">
@@ -627,7 +628,7 @@
       <div class="reset-hint" id="reset-hint">點擊 10 次確認重置</div>
     </div>
     <div class="modal-actions" style="align-items:center">
-      <span style="margin-right:auto;font-size:11px;color:var(--text2);font-family:var(--mono)">版本 v4</span>
+      <span style="margin-right:auto;font-size:11px;color:var(--text2);font-family:var(--mono)">版本 v5</span>
       <button class="btn btn-ghost btn-sm" onclick="closeGear()">關閉</button>
     </div>
   </div>
@@ -1069,11 +1070,11 @@ function parseBackup(text) {
 }
 
 // 還原：成功回傳 true
-function restoreBackup(text) {
+function restoreBackup(text, filename) {
   let imported;
   try { imported = parseBackup(text); }
   catch (err) { console.error(err); showToast('✗ 這不是完整的帳本備份，資料未變更'); return false; }
-  if (data.entries.length && !confirm(`備份裡有 ${imported.entries.length} 筆，會取代目前的 ${data.entries.length} 筆記錄。確定還原？`)) {
+  if (data.entries.length && !confirm(`${filename ? filename + '\n' : ''}備份裡有 ${imported.entries.length} 筆，會取代目前的 ${data.entries.length} 筆記錄。確定還原？`)) {
     showToast('已取消，資料未變更');
     return false;
   }
@@ -1087,16 +1088,41 @@ function restoreBackup(text) {
   return true;
 }
 
+async function importFile(file) {
+  let text;
+  try { text = await file.text(); }
+  catch (err) { showToast('✗ 讀不到檔案，請先把它下載到手機'); return; }
+  restoreBackup(text, file.name);
+}
+
+// 選備份檔：直接開系統的檔案畫面，不經過會要求相機、麥克風權限的選單
+// 網頁不能自己搜尋資料夾；startIn 在電腦上有效，Android Chrome 目前會忽略它
+async function pickBackup() {
+  if (window.showOpenFilePicker) {
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        startIn: 'downloads',
+        types: [{ description: '帳本備份', accept: {
+          'application/json': ['.json'],
+          'application/octet-stream': [],
+          'text/plain': ['.txt']
+        } }]
+      });
+      await importFile(await handle.getFile());
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      console.warn('檔案畫面開啟失敗，改用一般選檔', err);
+    }
+  }
+  document.getElementById('import-file').click();
+}
+
 async function handleImport(event) {
   const input = event.target;
   const file = input.files[0];
   if (!file) return;
-  try {
-    const text = await file.text();
-    restoreBackup(text);
-  } catch (err) {
-    showToast('✗ 讀不到檔案，請先把它下載到手機');
-  }
+  await importFile(file);
   input.value = '';
 }
 
